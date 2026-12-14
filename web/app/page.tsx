@@ -539,23 +539,37 @@ export default function NewPostPage() {
     }
   }
 
-  // 사진만 올려 보관 — 지금 글은 안 쓰고, 나중에 이 사진들로 초안을 생성한다.
+  // 임시저장 — 지금 글은 안 쓰고 사진·제목(키워드) 등 입력한 것만 올려둔다.
+  // 나중에 '내 글'에서 열어 메모를 채우고 초안을 생성한다(status=photo_stash 재사용).
   async function saveStash() {
     setErr("");
-    if (pics.length === 0) {
-      setErr("보관할 사진을 넣어주세요.");
+    const { meta, memo } = buildMeta();
+    if (!memo && !meta.keyword && pics.length === 0 && vids.length === 0) {
+      setErr("임시저장할 사진이나 키워드(제목)를 넣어주세요.");
       return;
     }
     setBusy(true);
     try {
-      const { meta } = buildMeta();
       const id = await uploadAssets(meta);
-      // 생성기·워커가 건드리지 않는 정지 상태로 보관.
-      await fetch(`/api/drafts/${id}`, {
+      // 동영상 GIF 는 지금 만들어 둔다 — 나중에 열어서 생성할 땐 트림 구간·체크 정보가 폰에 없다.
+      if (vids.some((v) => v.useGif)) {
+        await extractGifs(id);
+      }
+      // 생성기·워커가 건드리지 않는 정지 상태로 보관. 목록에서 알아볼 수 있게 제목을 붙여둔다
+      // (초안이 생성되면 생성기가 실제 제목으로 덮어쓴다).
+      setProgress("임시저장 중…");
+      const stashTitle = meta.optional_fields.title_hint || meta.keyword;
+      await fetchWithRetry(`/api/drafts/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "photo_stash" }),
+        body: JSON.stringify({ status: "photo_stash", ...(stashTitle ? { title: stashTitle } : {}) }),
+      }).catch(() => {
+        throw new Error("임시저장 실패 — 네트워크를 확인하고 다시 시도해주세요.");
       });
+      // 글감 메모에서 넘어온 내용은 이제 이 임시저장 글에 들어 있으니 메모는 지운다.
+      if (pendingIdeaId) {
+        fetch(`/api/ideas/${pendingIdeaId}`, { method: "DELETE" }).catch(() => {});
+      }
       router.push("/list");
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -733,17 +747,6 @@ export default function NewPostPage() {
             </div>
           )}
         </div>
-
-        {pics.length > 0 && (
-          <button
-            type="button"
-            onClick={saveStash}
-            disabled={busy}
-            className="rounded-lg border border-dashed border-neutral-400 bg-neutral-50 py-2.5 text-sm font-medium text-neutral-600 active:bg-neutral-100 disabled:opacity-50"
-          >
-            📥 사진만 저장 · 나중에 이 사진들로 글쓰기
-          </button>
-        )}
 
         <div className="flex flex-col gap-2">
           <span className={labelC}>
@@ -977,13 +980,25 @@ export default function NewPostPage() {
 
         {err && <p className="text-sm text-red-600">{err}</p>}
 
-        <button
-          type="submit"
-          disabled={busy}
-          className="fixed inset-x-0 bottom-0 mx-auto max-w-lg bg-neutral-900 px-4 py-4 text-base font-semibold text-white disabled:opacity-50 sm:static sm:rounded-lg"
-        >
-          {busy ? progress || "요청 중…" : "초안 생성 🚀"}
-        </button>
+        {/* 임시저장: 사진·키워드만 올려두고 메모는 나중에 '내 글'에서 채워 초안 생성. */}
+        <div className="fixed inset-x-0 bottom-0 mx-auto flex max-w-lg sm:static sm:gap-2">
+          {!busy && (
+            <button
+              type="button"
+              onClick={saveStash}
+              className="shrink-0 border-t border-neutral-300 bg-white px-5 py-4 text-base font-semibold text-neutral-800 active:bg-neutral-100 sm:rounded-lg sm:border"
+            >
+              📥 임시저장
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={busy}
+            className="flex-1 bg-neutral-900 px-4 py-4 text-base font-semibold text-white disabled:opacity-50 sm:rounded-lg"
+          >
+            {busy ? progress || "요청 중…" : "초안 생성 🚀"}
+          </button>
+        </div>
       </form>
     </main>
   );

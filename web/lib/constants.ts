@@ -45,5 +45,5 @@ export const STATUS_LABEL: Record<string, string> = {
   ready: "대기",
   draft: "작성 중",
   uploading: "업로드 중",
-  photo_stash: "사진 보관", // 사진만 올려둔 상태 — 나중에 이 사진들로 글 작성
+  photo_stash: "임시저장(작성 전)", // 사진·키워드만 올려둔 상태 — 나중에 메모를 채워 글 작성
 };

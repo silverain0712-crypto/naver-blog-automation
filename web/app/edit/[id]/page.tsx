@@ -450,12 +450,12 @@ export default function EditPage({ params }: { params: Promise<{ id: string }> }
             ← 목록
           </Link>
           <span className="rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-600">
-            사진 보관 · {draft.images?.length ?? 0}장
+            임시저장 · 사진 {draft.images?.length ?? 0}장
           </span>
         </header>
 
         <p className="mb-3 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-700">
-          📷 보관해둔 사진이에요. 아래 정보를 채우고 <b>초안 생성</b>을 누르면 이 사진들로 글을 써요.
+          📥 임시저장해둔 글이에요. 메모를 채우고 <b>초안 생성</b>을 누르면 올려둔 사진·정보로 글을 써요.
         </p>
 
         {stashUrls.length > 0 && (
@@ -526,7 +526,7 @@ export default function EditPage({ params }: { params: Promise<{ id: string }> }
           disabled={saving}
           className="fixed inset-x-0 bottom-0 mx-auto max-w-lg bg-neutral-900 px-4 py-4 text-base font-semibold text-white disabled:opacity-50 sm:static sm:mt-4 sm:rounded-lg"
         >
-          {saving ? "시작하는 중…" : "이 사진들로 초안 생성 🚀"}
+          {saving ? "시작하는 중…" : "초안 생성 🚀"}
         </button>
       </main>
     );
