@@ -113,6 +113,37 @@ def filler_problems(body: str) -> list[str]:
     return problems
 
 
+# 사진에 보이는 것을 글로 옮긴 문장(2026-12-14 피드백: "사진을 분석해서 나열한 것 — 독자는 이미 사진을 봤다").
+# 물건이 '어디에 어떻게 있다'는 상태 서술과 색·재질 나열이 신호다.
+_INVENTORY_RE = re.compile(
+    r"(놓여|걸려|붙어|적혀|쓰여|세워져|달려|깔려|쌓여|새겨져|수놓여|그어져|꽂혀|진열돼|진열되어|올려져|올라가|떠)\s*있"
+    r"|(화면|태블릿|키오스크|포스터|스티커|창|벽)(에는|에도|엔|에)\s[^.!?\n]{0,40}(안내|문구|글자|표시)(가|도|이)"
+    r"|줄지어|눈에\s*들어와|눈에\s*띄었|담겨\s*(나와|나왔|있)|(로고|간판|액자|안내판|안내문|라벨|문구|각인)(이|가|도|에는)?\s*"
+    r"(크게\s*)?(보여|보였|걸려|붙어|적혀|들어가)"
+)
+_COLOR_RE = re.compile(
+    r"(흰색|하얀|검정|검은|회색|갈색|베이지|원목|나무|금테|금색|은색|파란|빨간|붉은|노란|민트색?|분홍|핑크|보라색?|초록|투명한?)\s*"
+    r"(벽돌|벽|바닥|타일|기둥|의자|테이블|조명|접시|그릇|컵|액자|간판|소파|부스|수납장|타월|매트|쟁반|병|통|뚜껑)"
+)
+
+
+def inventory_problems(body: str) -> list[str]:
+    """사진 묘사 문장을 찾는다. 인용구·표·소제목(한 줄짜리 문단)은 제외. 2개 이하면 문제 삼지 않는다."""
+    hits: list[str] = []
+    for p in re.split(r"\n\s*\n", body or ""):
+        p = p.strip()
+        if not p or _TABLE_RE.search(p) or "[인용]" in p or "📍" in p:
+            continue
+        plain = _strip_markers(p)
+        if len([ln for ln in plain.splitlines() if ln.strip()]) < 2:
+            continue
+        for s in re.split(r"(?<=[요다!?])\s*\n|(?<=[.!?])\s+", plain):
+            s = s.replace("\n", " ").strip()
+            if s and (_INVENTORY_RE.search(s) or len(_COLOR_RE.findall(s)) >= 1):
+                hits.append(s[:40])
+    return hits if len(hits) >= 3 else []
+
+
 _TITLE_AI_TELLS = ("솔직 후기", "솔직한", "이야기", "담았어요", "정리해봤", "알아봤", "찾아본", "살펴본", "완벽 정리", "한눈에", "에 대한")
 _TITLE_HYPE = ("필수템", "인생템", "국민템", "무조건", "충격", "비밀", "정체", "대방출", "역대급", "기적")
 _EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
@@ -324,6 +355,12 @@ def audit(post: dict, *, length: int = 0) -> dict:
     fillers = filler_problems(body)
     if fillers:
         issues.append(f"군더더기 문단 {len(fillers)}개(내용 없이 분량만 채움) — 통째로 삭제: " + " / ".join(f"'{f}…'" for f in fillers[:5]))
+    inventory = inventory_problems(body)
+    if inventory:
+        issues.append(
+            f"사진 묘사 문장 {len(inventory)}개(독자는 사진을 이미 봤다) — 삭제하거나 방문 판단에 쓰이는 정보 한 줄로 줄여라: "
+            + " / ".join(f"'{s}…'" for s in inventory[:8])
+        )
     repeats = repetition_problems(body)
     for prob in repeats:
         issues.append(f"중언부언: {prob}")
@@ -369,6 +406,7 @@ def audit(post: dict, *, length: int = 0) -> dict:
         "repetition": repeats,
         "disclaimers": disclaimers,
         "fillers": fillers,
+        "photo_inventory": inventory,
         "has_quote": has_quote,
         "quote_count": quote_count,
         "subheading_count": len(subs),
@@ -397,6 +435,7 @@ def densify(
     need_dedupe: bool = False,
     need_disclaimer: bool = False,
     need_filler: bool = False,
+    need_inventory: bool = False,
 ) -> str:
     """NAEO 조건 미달 본문을 한 번 보정한다. 실패하면 원문을 그대로 돌려준다."""
     if not issues:
@@ -407,7 +446,9 @@ def densify(
         asks.append(
             "핵심: 감상·뭉개기 문장을 '조건 + 수치 + 결과'가 한 문장에 다 들어간 단정형 문장으로 "
             "바꿔라. 예) '금방 익더라구요' → '중불에서 4분 끓이니 고기가 다 익었어요'. "
-            "바꿀 문장은 각 섹션에서 가장 정보성이 큰 것부터 고른다."
+            "바꿀 문장은 각 섹션에서 가장 정보성이 큰 것부터 고른다. "
+            "단, 사진에 보이는 물건의 개수·색을 세어 숫자 문장을 만들지 마라('인덕션 1대', '의자 1개', "
+            "'3가지가 줄지어') — 그런 숫자는 정보가 아니다. 가격·시간·양·횟수처럼 독자가 쓸 수 있는 수치만 쓴다."
         )
     if need_table:
         asks.append(
@@ -446,6 +487,15 @@ def densify(
             "분량만 채운다. 그 문단을 통째로 삭제하라(다른 말로 바꿔 쓰지 마라). 삭제해도 앞뒤가 이어지게 하고, "
             "[사진N]·[인용]·[표]·소제목은 건드리지 마라. 분량이 줄어도 된다(메우지 마라). "
             "단, 삭제 후 공백 제외 글자수가 목표 하한 아래로 내려가면 문단 전체 대신 그 문단의 막연한 문장만 지워라."
+        )
+
+    if need_inventory:
+        asks.append(
+            "[사진 묘사 삭제] 지적 목록의 문장은 사진에 보이는 것(인테리어·소품·그릇·색·담음새, 간판·액자·태블릿 화면·안내문에 적힌 글자)을 "
+            "글로 옮긴 것이다. 독자는 사진을 이미 봤으니 통째로 삭제하라. 그 문장에 방문 판단에 쓰이는 정보"
+            "(아기 의자 유무, 주문 방법, 셀프 여부, 가격, 웨이팅)가 섞여 있으면 그 정보만 한 줄로 남긴다. "
+            "분위기는 섹션 전체에서 인상 한두 줄만 남긴다. 다른 묘사로 바꿔 쓰지 말고, 분량이 줄어도 메우지 마라. "
+            "[사진N]·소제목은 건드리지 마라. 문단이 통째로 비면 사진 마커만 남겨도 된다."
         )
 
     instruction = (

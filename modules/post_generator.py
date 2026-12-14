@@ -124,6 +124,39 @@ def _content_len(body: str) -> int:
     return len("".join(t.split()))
 
 
+# '비밀댓글로 남겨주시면 답해드릴게요'는 문의 안내라 남긴다.
+_COMMENT_LINE_RE = re.compile(r"(?<!비밀)(?<!비밀 )(댓글로\s*(알려|남겨|공유|적어)|댓글\s*(남겨|달아)\s*주)")
+_READER_Q_RE = re.compile(r"^여러분(은|도|들은)")
+
+
+def _strip_comment_bait(body: str) -> str:
+    """마무리의 댓글 유도 질문을 지운다(2026-12-14 비비 지시: 너무 어색하다).
+
+    프롬프트로 막아도 새어 나올 때를 대비한 안전망. 줄 단위로 '여러분은 ~?' 질문(물음표가 나오는 줄까지)과
+    '댓글로 알려주세요' 줄만 지우고, 같은 문단의 다른 줄(다음 글 예고 등)은 남긴다. 인용구·표 안은 건드리지 않는다.
+    """
+    out: list[str] = []
+    in_q = 0  # 질문이 여러 줄에 걸칠 때 남은 허용 줄 수
+    for ln in (body or "").split("\n"):
+        t = ln.strip()
+        if "[인용]" in t or "|" in t or t.startswith("["):
+            in_q = 0
+            out.append(ln)
+            continue
+        if in_q:
+            in_q = 0 if ("?" in t or not t) else in_q - 1
+            if t:
+                continue
+        if _READER_Q_RE.match(t):
+            in_q = 0 if "?" in t else 3
+            continue
+        if _COMMENT_LINE_RE.search(t):
+            continue
+        out.append(ln)
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(out))
+    return text if text.strip() else body
+
+
 def _expand_body(system: str | list, current_body: str, target: int, actual: int) -> str:
     """짧게 나온 본문을 목표 글자수 이상으로 늘린다(주제·사실·사진배치 유지)."""
     instruction = (
@@ -134,6 +167,8 @@ def _expand_body(system: str | list, current_body: str, target: int, actual: int
         "- [사진N]·[영상N] 자리표시는 개수와 순서를 그대로 유지하라(지우거나 새로 만들지 마라).\n"
         "- 기존 소제목은 그대로 두고 새 소제목은 만들지 마라.\n"
         "- 없는 사실을 지어내지 말고, 같은 말 반복·의미 없는 늘리기도 금지.\n"
+        "- 사진에 보이는 것(인테리어·소품·간판 글자·그릇·색)을 묘사하는 문장으로 늘리지 마라. 맛·느낌·이유·"
+        "과정처럼 사진으로 알 수 없는 것만 더하고, 더할 게 없으면 목표에 못 미쳐도 그대로 돌려줘라.\n"
         "- 불릿/기호 없이 짧은 문장을 줄바꿈으로 이어가는 비비 문체를 유지하라.\n"
         "- body 만 다시 써서 반환하라(늘어난 전체 본문).\n\n"
         f"[현재 초안 본문]\n{current_body}"
@@ -199,6 +234,10 @@ def generate_post(
     # 1603자 초안을 995자로 직접 깎았다). 하한을 1000자로 낮추고 재료 없으면 짧게 끝낸다.
     if structure_key == "product" or is_sponsored:
         length = min(length, 1000)
+    # 방문·여행 후기도 메모가 두세 줄뿐이면 쓸 이야기가 없다. 그 상태로 1500자를 채우게 하면 사진 분석
+    # 결과(벽 색·액자·그릇)를 문장으로 나열한다(2026-12-14 불이아 삼성점: 메모 2줄 → 사진 묘사 2286자).
+    elif structure_key in ("restaurant", "travel") and len(re.sub(r"\s", "", memo or "")) < 120:
+        length = min(length, 1200)
     required_links = [l.strip() for l in (required_links or []) if l.strip()]
     keyword = (keyword or "").strip()
     product_link = (product_link or "").strip()
@@ -485,7 +524,7 @@ def generate_post(
 {section_list}
 
 [핵심 키워드] {keyword or '(미입력 — 직접 제안)'}
-[목표 글 길이] 본문(body)은 **공백 제외 한글 {length}자 이상**{len_hint}. 재료(사용자 메모·사진에서 확인된 사실·가이드)가 모자라면 그만큼만 쓰고 끝내라 — 설명서식 문단(용기 구조, 사용량 요령, 포장 뒷면, 일반 관리법)으로 채우는 것보다 짧은 게 낫다. 늘려야 한다면 (1) 사진에서 보이는 구체 묘사 (2) 실제 느낌 (3) 웹 리서치로 확인한 수치만 더한다. 단, 같은 말 반복이나 의미 없는 늘리기는 금지하고, 없는 사실을 지어내지도 마라. 체크리스트나 정보 나열도 불릿 없이 짧은 문장을 줄바꿈해서 쓴다.
+[목표 글 길이] 본문(body)은 **공백 제외 한글 {length}자 이상**{len_hint}. 재료(사용자 메모·가이드·웹 리서치)가 모자라면 그만큼만 쓰고 끝내라 — 설명서식 문단(용기 구조, 사용량 요령, 포장 뒷면, 일반 관리법)이나 사진에 보이는 것을 묘사하는 문단(인테리어·소품·간판 글자·그릇)으로 채우는 것보다 짧은 게 낫다. 늘려야 한다면 (1) 메모에 있는 경험을 더 구체적으로 (2) 실제 느낌 (3) 웹 리서치로 확인한 수치만 더한다. 단, 같은 말 반복이나 의미 없는 늘리기는 금지하고, 없는 사실을 지어내지도 마라. 체크리스트나 정보 나열도 불릿 없이 짧은 문장을 줄바꿈해서 쓴다.
 [사진 노출 방식] {photo_style}
 [첨부 영상 수] {video_count}
 
@@ -495,7 +534,7 @@ def generate_post(
 [추가 입력]
 {_format_optional(optional_fields)}
 
-[사용할 사진과 분석 결과]
+[사용할 사진과 분석 결과 — 사진을 어느 섹션에 둘지 정하는 용도다. 여기 적힌 피사체 설명을 본문 문장으로 옮기지 마라(독자는 사진을 직접 본다)]
 {photo_summary}
 
 위 정보를 바탕으로, 비비가 직접 쓴 것 같은 네이버 블로그 초안을 작성하라.
@@ -550,7 +589,7 @@ def generate_post(
                     f"[추가 입력]\n{_format_optional(optional_fields)}",
                     f"[웹 리서치로 확인한 사실]\n{research_notes}" if research_notes else "",
                     f"[협찬 가이드/제품 설명서]\n{guideline[:2000]}" if guideline else "",
-                    f"[사진 분석]\n{photo_summary}",
+                    f"[사진 분석 — 배치 참고용. 여기서 물건 개수·색을 가져와 문장을 만들지 마라]\n{photo_summary}",
                 ) if s
             )
             fixed = naeo_audit.densify(
@@ -564,10 +603,11 @@ def generate_post(
                 need_dedupe=bool(result.get("repetition")),
                 need_disclaimer=bool(result.get("disclaimers")),
                 need_filler=bool(result.get("fillers")),
+                need_inventory=bool(result.get("photo_inventory")),
             )
             # 보정본이 분량을 깎아먹었으면(요약해버린 경우) 원문을 지킨다.
             # 중언부언 삭제는 분량을 깎는 게 목적이므로 하한을 75%로 낮춘다(요약해버리는 것만 막는다).
-            _keep = 0.75 if (result.get("repetition") or result.get("disclaimers") or result.get("fillers")) else 0.9
+            _keep = 0.75 if (result.get("repetition") or result.get("disclaimers") or result.get("fillers") or result.get("photo_inventory")) else 0.9
             if fixed != post.get("body", "") and _content_len(fixed) >= result["content_len"] * _keep:
                 post["body"] = fixed
             result = naeo_audit.audit(post, length=length)
@@ -592,6 +632,8 @@ def generate_post(
     if not guideline and re.search(r"가이드|체험단\s*(안내|요청)|첨부", memo or ""):
         post["confirm_needed"] = list(post.get("confirm_needed") or []) + [
             {"item": "⚠️ 가이드 없음", "note": "메모에 가이드를 언급했는데 첨부·입력된 가이드가 없어요 — 가이드를 올려 다시 생성하세요."}]
+
+    post["body"] = _strip_comment_bait(post.get("body", "") or "")
 
     # 안전망: 본문에 실제로 없는 소제목은 메타에서 뺀다. 남겨두면 워커가 없는 문단을
     # 찾아다니다 '일부 미적용'으로 끝난다(스타일이 안 입은 소제목이 본문 글씨로 남는다).
